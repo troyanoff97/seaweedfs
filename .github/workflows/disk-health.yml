@@ -1,0 +1,29 @@
+name: Disk health
+
+on:
+  push:
+    branches: [feat/volume-disk-health-isolation]
+  pull_request:
+    branches: [feat/volume-disk-health-isolation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  disk-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Check write probes and cleanup
+        run: go test -count=1 -v ./weed/util -run '^TestFolderWritable'
+      - name: Check isolation, recovery and disk removal
+        run: >-
+          go test -count=1 -v ./weed/storage
+          -run '^Test(DiskLocationHealthLifecycle|WritableProbeMarksLocationUnhealthyAndRecovers|FindFreeLocationSkipsUnhealthyDisk|RemoveLastDiskLocationRefused|AddDiskLocationRequiresWritable)$'
