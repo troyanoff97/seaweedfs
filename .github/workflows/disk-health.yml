@@ -25,5 +25,5 @@ jobs:
         run: go test -count=1 -v ./weed/util -run '^TestFolderWritable'
       - name: Check isolation, recovery and disk removal
         run: >-
-          go test -count=1 -v ./weed/storage
+          go test -count=20 ./weed/storage
           -run '^Test(DiskLocationHealthLifecycle|WritableProbeMarksLocationUnhealthyAndRecovers|FindFreeLocationSkipsUnhealthyDisk|RemoveLastDiskLocationRefused|AddDiskLocationRequiresWritable)$'
