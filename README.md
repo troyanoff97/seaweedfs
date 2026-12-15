@@ -1,3 +1,66 @@
+# SeaweedFS · Per-directory write health
+
+[![Disk health](https://github.com/troyanoff97/seaweedfs/actions/workflows/disk-health.yml/badge.svg)](https://github.com/troyanoff97/seaweedfs/actions/workflows/disk-health.yml)
+
+This experimental fork of [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
+isolates write failures on volume servers with several storage directories.
+If `/data/b` stops accepting writes, the server can still place new volumes
+on `/data/a` when it has enough space. Files already on `/data/b` may remain
+unavailable until the underlying problem is resolved.
+
+The changes documented here target [the default disk-health branch](https://github.com/troyanoff97/seaweedfs/tree/feat/volume-disk-health-isolation).
+The original project documentation, downloads and sponsorship links follow this guide.
+
+## What happens when a directory fails?
+
+The volume server periodically creates a temporary file in each directory,
+writes one byte, syncs it to disk, closes it and removes it. The probe runs
+with the server's permissions. If it fails, the server excludes that directory
+from new volume placement. A successful probe lets the server consider the
+directory again, subject to free space and other placement rules.
+
+When a disk location closes, it waits for the background probe to finish
+before returning. This lets callers clean up the directory without racing
+a temporary file write.
+
+## Inspect a running server
+
+Set `VOLUME_URL` to the base URL of the volume server. With `curl` and `jq`, run
+
+```sh
+curl -fsS "${VOLUME_URL:?Set VOLUME_URL to the volume server URL}/status" |
+  jq '.DiskHealth[] | {Directory, HealthyForWrites, DiskSpaceLow, LastError}'
+```
+
+Check `HealthyForWrites` for each directory. If it is false, inspect
+`DiskSpaceLow` and `LastError`. The Prometheus gauge
+`seaweed_volumeServer_disk_healthy` uses the `dir` label to identify the
+directory. A value of 1 means healthy for writes. A value of 0 means
+unavailable for writes. The probe only tests writability.
+
+## Run the focused tests
+
+From the root of this branch, use the Go version in [go.mod](go.mod).
+The tests use temporary directories and run without a live cluster.
+
+```sh
+go test -count=1 -v ./weed/util -run '^TestFolderWritable'
+go test -count=1 -v ./weed/storage -run '^Test(DiskLocationHealthLifecycle|WritableProbeMarksLocationUnhealthyAndRecovers|FindFreeLocationSkipsUnhealthyDisk|RemoveLastDiskLocationRefused|AddDiskLocationRequiresWritable)$'
+```
+
+| Test area | Expected behavior |
+| --- | --- |
+| [Write probe](weed/util/file_util_test.go) | The probe cleans up its temporary file and rejects invalid locations. The permissions test skips when run as root. |
+| [Recovery](weed/storage/disk_location_health_test.go) | A missing directory fails the probe and passes again once recreated. |
+| [Placement](weed/storage/disk_location_health_test.go) | The server skips a failed directory and selects none when both fail. |
+| [Directory management](weed/storage/store_disk_location_test.go) | The store rejects an invalid new directory and refuses to remove its last directory. |
+
+To [report a problem in this fork](https://github.com/troyanoff97/seaweedfs/issues),
+include the commit, OS, filesystem type, steps to reproduce and the affected
+directory's health fields before and after recovery. Redact private paths.
+
+---
+
 # SeaweedFS
 
 
