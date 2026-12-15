@@ -75,32 +75,31 @@ func TestWritableProbeMarksLocationUnhealthyAndRecovers(t *testing.T) {
 }
 
 func TestFindFreeLocationSkipsUnhealthyDisk(t *testing.T) {
-	dirGood := t.TempDir()
-	dirBad := t.TempDir()
-	idxGood := filepath.Join(dirGood, "idx")
-	idxBad := filepath.Join(dirBad, "idx")
-	for _, p := range []string{idxGood, idxBad} {
-		if err := os.MkdirAll(p, 0o755); err != nil {
-			t.Fatal(err)
-		}
+	// Control health transitions explicitly. A background probe would recover
+	// the writable temporary directories before we can assert placement.
+	good := newHealthTestLocation(t.TempDir())
+	bad := newHealthTestLocation(t.TempDir())
+	defer good.Close()
+	defer bad.Close()
+	good.MaxVolumeCount = 1
+	bad.MaxVolumeCount = 2
+	s := &Store{Locations: []*DiskLocation{bad, good}}
+
+	// The disk with more capacity should win only while it is healthy.
+	if s.FindFreeLocation(nil) != bad {
+		t.Fatal("expected the disk with more capacity before failure")
 	}
-
-	locGood := NewDiskLocation(dirGood, 8, util.MinFreeSpace{Type: util.AsPercent, Percent: 1, Raw: "1"}, idxGood, types.HardDriveType)
-	locBad := NewDiskLocation(dirBad, 8, util.MinFreeSpace{Type: util.AsPercent, Percent: 1, Raw: "1"}, idxBad, types.HardDriveType)
-	defer locGood.Close()
-	defer locBad.Close()
-
-	locBad.markUnhealthy(errors.New("input/output error"), "test")
-
-	s := &Store{Locations: []*DiskLocation{locGood, locBad}}
-	picked := s.FindFreeLocation(nil)
-	if picked == nil || picked.Directory != dirGood {
-		t.Fatalf("expected good disk, got %v", picked)
+	bad.markUnhealthy(errors.New("input/output error"), "test")
+	if s.FindFreeLocation(nil) != good {
+		t.Fatal("expected placement on the remaining healthy disk")
 	}
-
-	locGood.markUnhealthy(errors.New("input/output error"), "test")
+	good.markUnhealthy(errors.New("input/output error"), "test")
 	if s.FindFreeLocation(nil) != nil {
 		t.Fatal("expected no writable location when all unhealthy")
+	}
+	bad.tryRecoverHealth()
+	if s.FindFreeLocation(nil) != bad {
+		t.Fatal("expected placement to resume on the recovered disk")
 	}
 }
 
