@@ -43,6 +43,7 @@ type DiskLocation struct {
 	onDiskHealthMu     sync.RWMutex
 	onDiskHealthChange func()
 	closeCh            chan struct{}
+	healthCheckWG      sync.WaitGroup
 	active             atomic.Bool
 }
 
@@ -103,7 +104,9 @@ func NewDiskLocationOrError(dir string, maxVolumeCount int32, minFreeSpace util.
 	location.ecVolumes = make(map[needle.VolumeId]*erasure_coding.EcVolume)
 	location.closeCh = make(chan struct{})
 	location.active.Store(true)
+	location.healthCheckWG.Add(1)
 	go func() {
+		defer location.healthCheckWG.Done()
 		location.checkHealthAndDiskSpace()
 		for {
 			select {
@@ -425,6 +428,10 @@ func (l *DiskLocation) SetStopping() {
 }
 
 func (l *DiskLocation) Close() {
+	// Let any in-flight write probe clean up before the directory can be removed.
+	close(l.closeCh)
+	l.healthCheckWG.Wait()
+
 	l.volumesLock.Lock()
 	for _, v := range l.volumes {
 		v.Close()
@@ -436,9 +443,6 @@ func (l *DiskLocation) Close() {
 		ecVolume.Close()
 	}
 	l.ecVolumesLock.Unlock()
-
-	close(l.closeCh)
-	return
 }
 
 func (l *DiskLocation) LocateVolume(vid needle.VolumeId) (os.DirEntry, bool) {
